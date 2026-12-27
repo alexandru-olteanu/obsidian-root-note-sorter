@@ -1,0 +1,53 @@
+.rns-has-bar {
+  display: flex;
+  flex-direction: column;
+}
+
+.rns-has-bar > .markdown-source-view,
+.rns-has-bar > .markdown-reading-view {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.rns-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-1);
+  padding: var(--size-4-1) var(--size-4-3);
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-size: var(--font-ui-small);
+}
+
+.rns-label {
+  color: var(--text-muted);
+}
+
+.rns-suggestion,
+.rns-dismiss {
+  font-size: var(--font-ui-smaller);
+  padding: 0 var(--size-4-2);
+  height: auto;
+}
+
+.rns-row {
+  padding: var(--size-4-2) 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.rns-title {
+  font-weight: var(--font-semibold);
+  cursor: pointer;
+}
+
+.rns-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-1);
+  margin-top: var(--size-4-1);
+}
+
+.rns-empty {
+  color: var(--text-muted);
+  padding: var(--size-4-2);
+}

@@ -1,0 +1,6 @@
+node_modules/
+main.js
+.superpowers/
+test-vault/
+*.log
+.DS_Store

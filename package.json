@@ -1,0 +1,22 @@
+{
+  "name": "obsidian-root-note-sorter",
+  "version": "0.1.0",
+  "description": "Suggests destination folders for notes in your vault root, using Claude Code, and moves them in one click.",
+  "main": "main.js",
+  "type": "module",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc --noEmit && node esbuild.config.mjs production",
+    "test": "vitest run",
+    "deploy": "node scripts/deploy.mjs"
+  },
+  "author": "Alexandru Olteanu",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
