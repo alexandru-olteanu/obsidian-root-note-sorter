@@ -1,28 +1,45 @@
 import type { MarkdownView } from "obsidian";
-import type { NoteState } from "./note";
+import type { Suggestion } from "./note";
 
-export type Actions = { onMove: (dest: string) => void; onDismiss: () => void };
+/** What the bar or a queue row shows for one note. */
+export type Shown = {
+  suggestions: { label: string; tooltip: string; suggestion: Suggestion }[];
+  canRestore: boolean;
+  asking: boolean;
+};
 
-/** Renders the suggestion buttons and the dismiss button into `el`. Shared by the bar and the queue view. */
-export function renderSuggestions(el: HTMLElement, state: NoteState, actions: Actions): void {
-  for (const s of state.suggestions) {
-    const button = el.createEl("button", { cls: "rns-suggestion", text: s.path.split("/").pop() });
-    button.title = s.reason ? `${s.path}\n${s.reason}` : s.path;
-    button.onclick = () => actions.onMove(s.path);
+export type Actions = {
+  onPick: (s: Suggestion) => void;
+  onAskAgain: () => void;
+  onRestore: () => void;
+  onDismiss: () => void;
+};
+
+/** Renders the suggestion buttons and the controls into `el`. Shared by the bar and the queue view. */
+export function renderSuggestions(el: HTMLElement, shown: Shown, actions: Actions): void {
+  if (shown.asking) {
+    el.createSpan({ cls: "rns-label", text: "Asking Claude…" });
+    return;
   }
-  const dismiss = el.createEl("button", { cls: "rns-dismiss", text: "✕" });
-  dismiss.title = "Hide these suggestions";
-  dismiss.onclick = actions.onDismiss;
+  const button = (cls: string, text: string, tooltip: string, onClick: () => void) => {
+    const b = el.createEl("button", { cls, text });
+    b.title = tooltip;
+    b.onclick = onClick;
+  };
+  for (const s of shown.suggestions) button("rns-suggestion", s.label, s.tooltip, () => actions.onPick(s.suggestion));
+  button("rns-control", "↻", "Suggest other folders", actions.onAskAgain);
+  if (shown.canRestore) button("rns-control", "↶", "Bring back rejected suggestions", actions.onRestore);
+  if (shown.suggestions.length) button("rns-control", "✕", "Hide these suggestions", actions.onDismiss);
 }
 
-/** Shows the bar above the note when `state` is given, removes it otherwise. */
-export function renderBar(view: MarkdownView, state: NoteState | undefined, actions: Actions): void {
+/** Shows the bar above the note when `shown` is given, removes it otherwise. */
+export function renderBar(view: MarkdownView, shown?: Shown, actions?: Actions): void {
   const host = view.contentEl;
   host.querySelector(":scope > .rns-bar")?.remove();
-  host.toggleClass("rns-has-bar", !!state);
-  if (!state) return;
+  host.toggleClass("rns-has-bar", !!shown);
+  if (!shown || !actions) return;
   const bar = createDiv({ cls: "rns-bar" });
-  bar.createSpan({ cls: "rns-label", text: "Move to:" });
-  renderSuggestions(bar, state, actions);
+  if (!shown.asking) bar.createSpan({ cls: "rns-label", text: "Move to:" });
+  renderSuggestions(bar, shown, actions);
   host.prepend(bar);
 }

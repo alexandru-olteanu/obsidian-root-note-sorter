@@ -4,3 +4,4 @@ main.js
 test-vault/
 *.log
 .DS_Store
+docs/superpowers/
