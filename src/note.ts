@@ -1,9 +1,12 @@
-export type Suggestion = { path: string; reason: string };
+export type Existing = { path: string; reason: string };
+/** A folder to create inside `parent`. `name` has no number; that is added when it is shown or created. */
+export type NewFolder = { parent: string; name: string; reason: string };
+export type Suggestion = Existing | NewFolder;
 
 export type NoteState = {
   hash: string;
   words: number;
-  suggestions: Suggestion[];
+  suggestions: Existing[];
   dismissedAtWords?: number;
 };
 

@@ -1,13 +1,19 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { body, type Suggestion } from "./note";
+import { cleanName, findExisting } from "./newFolder";
+import { body, type Existing, type Suggestion } from "./note";
 
 const MAX_SUGGESTIONS = 5;
 const MAX_NOTE_WORDS = 2000;
 export const TIMEOUT_MS = 60_000;
 
-/** Output schema; `enum` makes Claude pick paths exactly as listed. */
-export function schema(paths: string[]) {
+/** Output schema; `enum` makes Claude pick paths exactly as listed. `parents` may get a new subfolder. */
+export function schema(paths: string[], parents: string[]) {
+  const newFolder = {
+    type: "object",
+    properties: { parent: { type: "string", enum: parents }, name: { type: "string" }, reason: { type: "string" } },
+    required: ["parent", "name", "reason"],
+  };
   return {
     type: "object",
     properties: {
@@ -20,6 +26,7 @@ export function schema(paths: string[]) {
           required: ["path", "reason"],
         },
       },
+      ...(parents.length ? { newFolder } : {}),
     },
     required: ["suggestions"],
   };
@@ -28,9 +35,12 @@ export function schema(paths: string[]) {
 export const SYSTEM_PROMPT =
   "You file notes into folders. From the folder list, pick the folders that best fit the note, best first, " +
   `at most ${MAX_SUGGESTIONS}. Return fewer, or none, when you are unsure. Copy each path exactly as listed. ` +
-  "Give a short reason for each.";
+  "Give a short reason for each. " +
+  "If no listed folder fits the note well, also propose one new folder: an existing parent and a short name, " +
+  "without a number, in the style of the parent's other subfolders and broad enough for similar notes later. " +
+  "Otherwise leave newFolder out.";
 
-export function buildArgs(model: string, paths: string[]): string[] {
+export function buildArgs(model: string, paths: string[], parents: string[]): string[] {
   return [
     "-p",
     "--model", model,
@@ -40,29 +50,41 @@ export function buildArgs(model: string, paths: string[]): string[] {
     "--disable-slash-commands",
     "--no-session-persistence",
     "--output-format", "json",
-    "--json-schema", JSON.stringify(schema(paths)),
+    "--json-schema", JSON.stringify(schema(paths, parents)),
     "--system-prompt", SYSTEM_PROMPT,
   ];
 }
 
-export function buildInput(index: string, title: string, text: string): string {
+export function buildInput(index: string, title: string, text: string, rejected: string[]): string {
   const words = body(text).split(/\s+/).filter(Boolean).slice(0, MAX_NOTE_WORDS).join(" ");
-  return `Folders (path — some note titles):\n${index}\n\nNote title: ${title}\n\nNote text:\n${words}`;
+  const avoid = rejected.length ? `Already rejected, do not suggest again:\n${rejected.join("\n")}\n\n` : "";
+  return `Folders (path — some note titles):\n${index}\n\n${avoid}Note title: ${title}\n\nNote text:\n${words}`;
 }
 
-export function parseOutput(stdout: string, validPaths: Set<string>): Suggestion[] {
+/** Existing folders first, then the new folder, if Claude proposed a usable one. */
+export function parseOutput(stdout: string, validPaths: Set<string>, parents: string[]): Suggestion[] {
   const out = JSON.parse(stdout);
   if (out.is_error) throw new Error(`Claude Code error: ${out.result ?? "unknown"}`);
-  const raw = out.structured_output?.suggestions;
-  if (!Array.isArray(raw)) throw new Error("Claude Code returned no suggestions field");
+  const listed = out.structured_output?.suggestions;
+  if (!Array.isArray(listed)) throw new Error("Claude Code returned no suggestions field");
   const seen = new Set<string>();
-  const result: Suggestion[] = [];
-  for (const s of raw) {
+  const existing: Existing[] = [];
+  for (const s of listed) {
     if (typeof s?.path !== "string" || !validPaths.has(s.path) || seen.has(s.path)) continue;
     seen.add(s.path);
-    result.push({ path: s.path, reason: typeof s.reason === "string" ? s.reason : "" });
+    existing.push({ path: s.path, reason: text(s.reason) });
   }
-  return result.slice(0, MAX_SUGGESTIONS);
+  const result: Suggestion[] = existing.slice(0, MAX_SUGGESTIONS);
+  const raw = out.structured_output.newFolder;
+  const folder = { parent: text(raw?.parent), name: cleanName(text(raw?.name)), reason: text(raw?.reason) };
+  if (!folder.name || !parents.includes(folder.parent)) return result;
+  const path = findExisting(folder, validPaths);
+  if (!path) return [...result, folder];
+  return result.some((s) => "path" in s && s.path === path) ? result : [...result, { path, reason: folder.reason }];
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
 export function expandHome(p: string, home = homedir()): string {

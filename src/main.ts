@@ -3,6 +3,7 @@ import { renderBar, type Actions } from "./bar";
 import { buildArgs, buildInput, expandHome, nodeSpawn, parseOutput, serial, TIMEOUT_MS } from "./claude";
 import { buildDestinations, indexOptions, renderIndex } from "./destinations";
 import { moveNote } from "./mover";
+import { parentPaths } from "./newFolder";
 import { countWords, hash, isVisible, isWatched, needsClassification, type NoteState, resultApplies } from "./note";
 import { QUEUE_VIEW, QueueView } from "./queueView";
 import { DEFAULT_SETTINGS, type Settings, SorterSettingTab } from "./settings";
@@ -116,15 +117,16 @@ export default class RootNoteSorter extends Plugin {
     if (!needsClassification(text, prev, this.settings.minWords)) return;
     const startHash = hash(text);
     const index = this.getIndex();
+    const parents = parentPaths(index.paths, this.settings.maxDepth);
     try {
       const out = await nodeSpawn(
         expandHome(this.settings.claudePath),
-        buildArgs(this.settings.model, [...index.paths]),
-        buildInput(index.text, file.basename, text),
+        buildArgs(this.settings.model, [...index.paths], parents),
+        buildInput(index.text, file.basename, text, []),
         TIMEOUT_MS,
       );
       if (this.unloaded) return;
-      const suggestions = parseOutput(out, index.paths);
+      const suggestions = parseOutput(out, index.paths, parents).filter((s) => "path" in s);
       const current = this.watchedFile(path);
       if (!resultApplies(startHash, current ? await this.app.vault.cachedRead(current) : undefined)) return;
       this.states.set(path, {

@@ -1,0 +1,43 @@
+import { describe, expect, test } from "vitest";
+import { cleanName, findExisting, numberedName, parentPaths } from "../src/newFolder";
+
+describe("cleanName", () => {
+  test("drops a number and characters that folder names can't have", () => {
+    expect(cleanName(' 41.14 Gamma / "Insurance": ')).toBe("Gamma Insurance");
+  });
+  test("keeps a leading year", () => {
+    expect(cleanName("2026 Taxes")).toBe("2026 Taxes");
+  });
+  test("is empty when nothing usable is left", () => {
+    expect(cleanName("../")).toBe("");
+  });
+});
+
+describe("parentPaths", () => {
+  test("keeps only folders that leave room for a subfolder", () => {
+    expect(parentPaths(["A/41 Banking", "A/41 Banking/41.11 Alpha"], 3)).toEqual(["A/41 Banking"]);
+  });
+});
+
+describe("numberedName", () => {
+  test("uses the highest sibling number plus one", () => {
+    expect(numberedName("Gamma", ["41.11 Alpha", "41.13 Options", "attachments"])).toBe("41.14 Gamma");
+    expect(numberedName("X", ["14.01 a", "14.21 b"])).toBe("14.22 X");
+  });
+  test("keeps the padding of the sibling numbers", () => {
+    expect(numberedName("X", ["14.01 a"])).toBe("14.02 X");
+  });
+  test("is just the name when siblings have no numbers", () => {
+    expect(numberedName("Grinders", ["attachments"])).toBe("Grinders");
+  });
+});
+
+describe("findExisting", () => {
+  const gamma = { parent: "A/41 Banking", name: "gamma", reason: "" };
+  test("finds a numbered subfolder with the same name", () => {
+    expect(findExisting(gamma, ["A/41 Banking/41.14 Gamma"])).toBe("A/41 Banking/41.14 Gamma");
+  });
+  test("ignores the same name under another parent", () => {
+    expect(findExisting(gamma, ["A/42 Investing/42.11 Gamma"])).toBeUndefined();
+  });
+});
