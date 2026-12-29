@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { cleanName, findExisting, numberedName, parentPaths } from "../src/newFolder";
+import { cleanName, findExisting, numberedName, parentPaths, targetPath } from "../src/newFolder";
 
 describe("cleanName", () => {
   test("drops a number and characters that folder names can't have", () => {
@@ -29,6 +29,16 @@ describe("numberedName", () => {
   });
   test("is just the name when siblings have no numbers", () => {
     expect(numberedName("Grinders", ["attachments"])).toBe("Grinders");
+  });
+});
+
+describe("targetPath", () => {
+  const gamma = { parent: "A/41 Banking", name: "Gamma", reason: "" };
+  test("is a new numbered folder in the parent", () => {
+    expect(targetPath(gamma, ["41.11 Alpha"])).toEqual({ path: "A/41 Banking/41.12 Gamma", exists: false });
+  });
+  test("is the folder the user created in the meantime", () => {
+    expect(targetPath(gamma, ["41.11 Alpha", "41.14 Gamma"])).toEqual({ path: "A/41 Banking/41.14 Gamma", exists: true });
   });
 });
 

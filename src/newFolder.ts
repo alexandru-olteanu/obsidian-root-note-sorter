@@ -32,3 +32,10 @@ export function findExisting(folder: NewFolder, paths: Iterable<string>): string
     (p) => p.startsWith(prefix) && p.slice(prefix.length).replace(NUMBER, "").toLowerCase() === folder.name.toLowerCase(),
   );
 }
+
+/** Where a note filed under `folder` goes. `siblings` are the names of the parent's subfolders. */
+export function targetPath(folder: NewFolder, siblings: string[]): { path: string; exists: boolean } {
+  const existing = findExisting(folder, siblings.map((s) => `${folder.parent}/${s}`));
+  if (existing) return { path: existing, exists: true };
+  return { path: `${folder.parent}/${numberedName(folder.name, siblings)}`, exists: false };
+}

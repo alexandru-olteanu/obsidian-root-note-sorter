@@ -1,10 +1,11 @@
 # Root Note Sorter
 
-An Obsidian plugin that keeps your vault root tidy. When a note in the root (or in a folder you choose) has some content, the plugin asks Claude, through the Claude Code CLI, which of your folders fit it best. It then shows up to five suggestions. One click moves the note there, together with the attachments that only it uses.
+An Obsidian plugin that keeps your vault root tidy. When a note in the root (or in a folder you choose) has some content, the plugin asks Claude, through the Claude Code CLI, which of your folders fit it best. It then shows up to five suggestions, plus a new folder when none of yours fits well. One click moves the note there, together with the attachments that only it uses.
 
 - A bar above the open note shows the suggestions.
 - A status bar counter (`📥 N`) opens a side panel listing every note waiting to be sorted.
-- Nothing moves without your click, and ✕ hides a note's suggestions until you add more text.
+- Nothing is moved or created without your click.
+- Don't like the suggestions? `↻` asks for others, `✕` hides them, and `↶` brings them back.
 
 ## Requirements
 
@@ -27,6 +28,21 @@ A note gets suggestions when all of these are true:
 - You have not edited it for 60 seconds. You can change this in settings.
 
 Notes are checked again after later edits, on startup (so notes written on your phone are picked up too), and when you change the settings. Claude is called for one note at a time.
+
+## New folders
+
+When no existing folder fits well, Claude can propose one new folder inside one you already have. It shows up as a button with a plus, such as `+ 41.14 Insurance`. Clicking it creates the folder and moves the note there.
+
+- If the neighboring folders are numbered (`41.12 …`, `41.13 …`), the new one gets the next number. Otherwise it gets just a name.
+- The parent is always one of the folders that can be a destination, and the new folder never goes past the maximum folder depth.
+
+## Rejecting suggestions
+
+- `↻` rejects the suggestions on show and asks Claude for others right away. This makes one Claude call.
+- `✕` rejects them without asking again. The note moves to the **Hidden** section of the side panel until Claude has something new for it.
+- `↶` brings back everything you rejected for that note, without a Claude call. After `✕`, you'll find it in the side panel. Click the status bar counter to open it.
+
+Rejections are forgotten once the note has gained 15 words since the last one.
 
 ## Attachments
 
@@ -52,7 +68,7 @@ They go to `<destination>/attachments/`. That matches Obsidian's "In subfolder u
 | Excluded folder paths | none | Skipped with their subfolders |
 | Ignored notes | none | Root notes to leave alone, e.g. `README.md` |
 
-If a call fails (for example, Claude Code is missing or logged out), the status bar shows `📥 ⚠` and the details go to the developer console. You won't see any popups.
+If a call fails (for example, Claude Code is missing or logged out), the status bar shows `📥 ⚠` and the details go to the developer console. Background checks never show popups. A short notice appears only when something you clicked didn't work, or when `↻` finds nothing else.
 
 ## Install manually
 

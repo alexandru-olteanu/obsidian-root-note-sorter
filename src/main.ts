@@ -1,9 +1,9 @@
-import { MarkdownView, normalizePath, Plugin, TAbstractFile, TFile, TFolder } from "obsidian";
-import { renderBar, type Actions } from "./bar";
+import { MarkdownView, normalizePath, Notice, Plugin, TAbstractFile, TFile, TFolder } from "obsidian";
+import { type Actions, renderBar, type Shown } from "./bar";
 import { buildArgs, buildInput, expandHome, nodeSpawn, parseOutput, serial, TIMEOUT_MS } from "./claude";
 import { buildDestinations, indexOptions, renderIndex } from "./destinations";
 import { moveNote } from "./mover";
-import { parentPaths } from "./newFolder";
+import { parentPaths, targetPath } from "./newFolder";
 import {
   activeRejections,
   applyResult,
@@ -13,21 +13,24 @@ import {
   needsClassification,
   type NoteState,
   reject,
+  restorable,
+  restore,
   resultApplies,
   type Suggestion,
   suggestionKey,
   visible,
 } from "./note";
-import { QUEUE_VIEW, QueueView } from "./queueView";
+import { isHidden, QUEUE_VIEW, QueueView } from "./queueView";
 import { DEFAULT_SETTINGS, type Settings, SorterSettingTab } from "./settings";
 
 type Index = { text: string; paths: Set<string> };
-const NO_ACTIONS: Actions = { onMove: () => {}, onDismiss: () => {} };
 
 export default class RootNoteSorter extends Plugin {
   settings: Settings = DEFAULT_SETTINGS;
   private states = new Map<string, NoteState>();
   private timers = new Map<string, number>();
+  /** Notes the user asked new suggestions for, until Claude answers. */
+  private asking = new Set<string>();
   private run = serial();
   private index: Index | null = null;
   private failed = false;
@@ -50,7 +53,7 @@ export default class RootNoteSorter extends Plugin {
     this.unloaded = true;
     for (const t of this.timers.values()) window.clearTimeout(t);
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
-      if (leaf.view instanceof MarkdownView) renderBar(leaf.view, undefined, NO_ACTIONS);
+      if (leaf.view instanceof MarkdownView) renderBar(leaf.view);
     }
   }
 
@@ -121,14 +124,29 @@ export default class RootNoteSorter extends Plugin {
     );
   }
 
-  private async classify(path: string): Promise<void> {
+  private async askAgain(path: string): Promise<void> {
+    const state = this.states.get(path);
+    if (!state || this.asking.has(path)) return;
+    const seen = this.visible(state);
+    this.asking.add(path);
+    this.refresh();
+    try {
+      await this.run(() => this.classify(path, seen));
+    } finally {
+      this.asking.delete(path);
+      this.refresh();
+    }
+  }
+
+  /** `replacing` is set when the user asked for other suggestions than these; the note is then always classified. */
+  private async classify(path: string, replacing?: Suggestion[]): Promise<void> {
     if (this.unloaded) return;
     const file = this.watchedFile(path);
     if (!file) return;
     const text = await this.app.vault.cachedRead(file);
-    if (!needsClassification(text, this.states.get(path), this.settings.minWords)) return;
+    if (!replacing && !needsClassification(text, this.states.get(path), this.settings.minWords)) return;
     const words = countWords(text);
-    const rejected = activeRejections(this.states.get(path), words).map(suggestionKey);
+    const rejected = [...activeRejections(this.states.get(path), words), ...(replacing ?? [])].map(suggestionKey);
     const startHash = hash(text);
     const index = this.getIndex();
     const parents = parentPaths(index.paths, this.settings.maxDepth);
@@ -142,14 +160,23 @@ export default class RootNoteSorter extends Plugin {
       if (this.unloaded) return;
       const suggestions = parseOutput(out, index.paths, parents);
       const current = this.watchedFile(path);
-      if (!resultApplies(startHash, current ? await this.app.vault.cachedRead(current) : undefined)) return;
-      // Read the state again: the user may have rejected suggestions during the call.
-      this.states.set(path, applyResult(this.states.get(path), startHash, words, suggestions));
+      const applies = resultApplies(startHash, current ? await this.app.vault.cachedRead(current) : undefined);
+      // Read the state now: the user may have rejected suggestions during the call.
+      const state = this.states.get(path);
+      if (state && replacing?.length) reject(state, replacing, words);
+      if (applies) {
+        const next = applyResult(state, startHash, words, suggestions);
+        this.states.set(path, next);
+        if (replacing && this.visible(next).length === 0) {
+          new Notice("Root Note Sorter: no other suggestions for this note.");
+        }
+      }
       this.failed = false;
       await this.saveState();
     } catch (e) {
       this.failed = true;
       console.error("Root Note Sorter:", e);
+      if (replacing) new Notice("Root Note Sorter: Claude did not answer. See the console.");
     }
     this.refresh();
   }
@@ -173,9 +200,20 @@ export default class RootNoteSorter extends Plugin {
 
   private actions(path: string): Actions {
     return {
-      onMove: async (dest) => {
+      onPick: async (s) => {
         const file = this.watchedFile(path);
-        if (file && !(await moveNote(this.app, file, dest, this.settings.watchedFolder))) this.index = null;
+        if (!file) return;
+        const target = this.target(s);
+        if (!target.exists && !(await this.createFolder(target.path))) return;
+        if (!(await moveNote(this.app, file, target.path, this.settings.watchedFolder))) this.index = null;
+      },
+      onAskAgain: () => void this.askAgain(path),
+      onRestore: async () => {
+        const state = this.states.get(path);
+        if (!state) return;
+        restore(state);
+        await this.saveState();
+        this.refresh();
       },
       onDismiss: async () => {
         const state = this.states.get(path);
@@ -187,29 +225,68 @@ export default class RootNoteSorter extends Plugin {
     };
   }
 
+  /** Folder a suggestion leads to; a new one is numbered after its parent's current subfolders. */
+  private target(s: Suggestion): { path: string; exists: boolean } {
+    if ("path" in s) return { path: s.path, exists: true };
+    const parent = this.app.vault.getAbstractFileByPath(s.parent);
+    const siblings = parent instanceof TFolder ? parent.children.filter((c) => c instanceof TFolder) : [];
+    return targetPath(s, siblings.map((c) => c.name));
+  }
+
+  private async createFolder(path: string): Promise<boolean> {
+    try {
+      await this.app.vault.createFolder(path);
+      return true;
+    } catch (e) {
+      console.error("Root Note Sorter:", e);
+      new Notice(`Root Note Sorter: could not create "${path}".`);
+      return false;
+    }
+  }
+
+  private folderExists = (path: string): boolean => this.app.vault.getAbstractFileByPath(path) instanceof TFolder;
+
   private visible(state: NoteState): Suggestion[] {
-    return visible(state, (path) => this.app.vault.getAbstractFileByPath(path) instanceof TFolder);
+    return visible(state, this.folderExists);
+  }
+
+  private shown(path: string, state: NoteState): Shown {
+    return {
+      suggestions: this.visible(state).map((suggestion) => {
+        const { path, exists } = this.target(suggestion);
+        const name = path.split("/").pop();
+        return {
+          label: exists ? `${name}` : `+ ${name}`,
+          tooltip: [exists ? path : `New folder: ${path}`, suggestion.reason].filter(Boolean).join("\n"),
+          suggestion,
+        };
+      }),
+      canRestore: restorable(state, this.folderExists).length > 0,
+      asking: this.asking.has(path),
+    };
   }
 
   private refresh(): void {
     if (this.unloaded) return;
-    const shown = [...this.states]
+    const items = [...this.states]
       .map(([path, state]) => ({
         file: this.watchedFile(path),
-        suggestions: this.visible(state).filter((s) => "path" in s),
+        shown: this.shown(path, state),
+        actions: this.actions(path),
+        rejected: !!state.rejected?.length,
       }))
-      .filter((x): x is typeof x & { file: TFile } => !!x.file && x.suggestions.length > 0);
-    this.statusEl.setText(this.failed ? "📥 ⚠" : `📥 ${shown.length}`);
-    this.statusEl.toggle(this.failed || shown.length > 0);
+      .filter((x): x is typeof x & { file: TFile } => !!x.file && (!isHidden(x.shown) || x.rejected));
+    const waiting = items.filter((x) => !isHidden(x.shown));
+    this.statusEl.setText(this.failed ? "📥 ⚠" : `📥 ${waiting.length}`);
+    this.statusEl.toggle(this.failed || items.length > 0);
     this.statusEl.title = this.failed ? "Root Note Sorter: the last Claude call failed. See the console." : "Notes to sort";
 
-    const byPath = new Map(shown.map((x) => [x.file.path, x.suggestions]));
+    const byPath = new Map(waiting.map((x) => [x.file.path, x]));
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
       if (!(leaf.view instanceof MarkdownView)) continue;
-      const path = leaf.view.file?.path ?? "";
-      renderBar(leaf.view, byPath.get(path), this.actions(path));
+      const item = byPath.get(leaf.view.file?.path ?? "");
+      renderBar(leaf.view, item?.shown, item?.actions);
     }
-    const items = shown.map((x) => ({ ...x, actions: this.actions(x.file.path) }));
     for (const leaf of this.app.workspace.getLeavesOfType(QUEUE_VIEW)) {
       if (leaf.view instanceof QueueView) leaf.view.setItems(items);
     }

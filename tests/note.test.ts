@@ -10,6 +10,7 @@ import {
   normalizeFolder,
   type NoteState,
   reject,
+  restorable,
   restore,
   resultApplies,
   type Suggestion,
@@ -136,6 +137,15 @@ describe("restore", () => {
   });
 });
 
+describe("restorable", () => {
+  test("lists rejected suggestions whose folder still exists", () => {
+    const s = state([alpha, gamma]);
+    expect(restorable(s, all)).toEqual([]);
+    reject(s, [alpha, gamma]);
+    expect(restorable(s, (p) => p === alpha.path)).toEqual([alpha]);
+  });
+});
+
 describe("rejections", () => {
   test("are forgotten after 15 more words", () => {
     const s = state([alpha]);
@@ -150,6 +160,17 @@ describe("rejections", () => {
     reject(s, [alpha]);
     reject(s, [alpha, beta]);
     expect(activeRejections(s, 76)).toEqual([alpha, beta]);
+  });
+  test("count from the current length when the note grew since its last result", () => {
+    const s = state([alpha], 20);
+    reject(s, [alpha], 60);
+    expect(visible(applyResult(s, "h2", 60, [alpha]), all)).toEqual([]);
+  });
+  test("drop the forgotten ones when new ones are added", () => {
+    const s = state([alpha], 20);
+    reject(s, [alpha]);
+    reject(s, [beta], 60);
+    expect(activeRejections(s, 60)).toEqual([beta]);
   });
   test("are empty for a note without state", () => {
     expect(activeRejections(undefined, 20)).toEqual([]);

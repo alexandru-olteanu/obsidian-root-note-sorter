@@ -63,9 +63,15 @@ export function visible(s: NoteState, folderExists: (path: string) => boolean): 
   return s.suggestions.filter((x) => !rejected.has(suggestionKey(x)) && folderExists("path" in x ? x.path : x.parent));
 }
 
-export function reject(s: NoteState, suggestions: Suggestion[]): void {
-  s.rejected = unique([...(s.rejected ?? []), ...suggestions]);
-  s.rejectedAtWords = s.words;
+/** `words` is the note's current length, which may differ from its length at the last result. */
+export function reject(s: NoteState, suggestions: Suggestion[], words = s.words): void {
+  s.rejected = unique([...activeRejections(s, words), ...suggestions]);
+  s.rejectedAtWords = words;
+}
+
+/** Rejected suggestions that `restore` can bring back to view. */
+export function restorable(s: NoteState, folderExists: (path: string) => boolean): Suggestion[] {
+  return visible({ ...s, suggestions: s.rejected ?? [], rejected: undefined }, folderExists);
 }
 
 /** Brings rejected suggestions back, after the current ones. */
