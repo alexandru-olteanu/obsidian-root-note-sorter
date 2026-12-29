@@ -87,15 +87,35 @@ export function activeRejections(s: NoteState | undefined, words: number): Sugge
   return words >= s.rejectedAtWords + WORDS_TO_FORGET ? [] : s.rejected;
 }
 
-/** State after a Claude result, keeping the rejections that still count. */
+/** Points suggestions at a folder's new path after it, or a folder above it, was renamed or moved. */
+export function renameFolder(s: NoteState, from: string, to: string): void {
+  const moved = (p: string) => (p === from || p.startsWith(`${from}/`) ? to + p.slice(from.length) : p);
+  const update = (x: Suggestion): Suggestion =>
+    "path" in x ? { ...x, path: moved(x.path) } : { ...x, parent: moved(x.parent) };
+  s.suggestions = s.suggestions.map(update);
+  if (s.rejected) s.rejected = s.rejected.map(update);
+}
+
+/** True when the note had suggestions but all their folders are gone, so it needs new ones. */
+export function isOrphaned(s: NoteState, folderExists: (path: string) => boolean): boolean {
+  return s.suggestions.length > 0 && visible({ ...s, rejected: undefined }, folderExists).length === 0;
+}
+
+/**
+ * State after a Claude result, keeping the rejections that still count. `sent` is what Claude was told to
+ * avoid; whatever the user restored during the call is added back, since the result can't contain it.
+ */
 export function applyResult(
   prev: NoteState | undefined,
   hash: string,
   words: number,
   suggestions: Suggestion[],
+  sent: Suggestion[] = [],
 ): NoteState {
   const rejected = activeRejections(prev, words);
-  return { hash, words, suggestions, ...(rejected.length && { rejected, rejectedAtWords: prev?.rejectedAtWords }) };
+  const stillRejected = new Set(prev?.rejected?.map(suggestionKey));
+  const restored = prev ? sent.filter((s) => !stillRejected.has(suggestionKey(s))) : [];
+  return { hash, words, suggestions: unique([...suggestions, ...restored]), ...(rejected.length && { rejected, rejectedAtWords: prev?.rejectedAtWords }) };
 }
 
 /** A Claude result still applies if the note exists (text defined) and its body is unchanged. */

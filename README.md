@@ -15,7 +15,7 @@ An Obsidian plugin that keeps your vault root tidy. When a note in the root (or 
 
 ## Privacy and cost
 
-For each note that qualifies, the plugin sends Claude the note's title, its text (up to 2,000 words, without frontmatter), and a list of your folder paths with a few note titles each. It sends them through your own Claude Code account, so Anthropic's terms for that account apply.
+For each note that qualifies, the plugin sends Claude the note's title, its text (up to 2,000 words, without frontmatter), a list of your folder paths with a few note titles each, and the suggestions you rejected for that note. It sends them through your own Claude Code account, so Anthropic's terms for that account apply.
 
 Calls use a small model (`haiku` by default) and count against your Claude subscription or API credit. Each pause in editing a root note can trigger one call. The cost per call grows with the number of folders sent. With about 80 folders, one call costs roughly $0.002 at API prices.
 
@@ -87,7 +87,7 @@ npm test        # unit tests (vitest)
 npm run dev     # rebuild on change
 ```
 
-The logic lives in small modules that don't depend on Obsidian (`src/note.ts`, `src/destinations.ts`, `src/claude.ts`, `src/attachments.ts`) and is unit-tested. `src/main.ts` wires that logic to Obsidian.
+The logic lives in small modules that don't depend on Obsidian (`src/note.ts`, `src/destinations.ts`, `src/newFolder.ts`, `src/claude.ts`, `src/attachments.ts`) and is unit-tested. `src/main.ts` wires that logic to Obsidian.
 
 ## License
 

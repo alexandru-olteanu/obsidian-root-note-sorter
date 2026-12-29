@@ -9,10 +9,12 @@ import {
   applyResult,
   countWords,
   hash,
+  isOrphaned,
   isWatched,
   needsClassification,
   type NoteState,
   reject,
+  renameFolder,
   restorable,
   restore,
   resultApplies,
@@ -110,7 +112,17 @@ export default class RootNoteSorter extends Plugin {
       void this.saveState();
     }
     if (watched) this.schedule(file.path);
+    if (file instanceof TFolder) this.onFolderChange(file.path, oldPath);
     this.refresh();
+  }
+
+  /** Keeps suggestions pointing at renamed folders, and gets new ones for notes left with none that exist. */
+  private onFolderChange(path: string, oldPath?: string): void {
+    for (const [note, state] of this.states) {
+      if (oldPath) renameFolder(state, oldPath, path);
+      if (isOrphaned(state, this.folderExists)) this.schedule(note);
+    }
+    if (oldPath) void this.saveState();
   }
 
   private schedule(path: string, delayMs = this.settings.idleSeconds * 1000): void {
@@ -144,9 +156,11 @@ export default class RootNoteSorter extends Plugin {
     const file = this.watchedFile(path);
     if (!file) return;
     const text = await this.app.vault.cachedRead(file);
-    if (!replacing && !needsClassification(text, this.states.get(path), this.settings.minWords)) return;
+    const prev = this.states.get(path);
+    const known = prev && !isOrphaned(prev, this.folderExists) ? prev : undefined;
+    if (!replacing && !needsClassification(text, known, this.settings.minWords)) return;
     const words = countWords(text);
-    const rejected = [...activeRejections(this.states.get(path), words), ...(replacing ?? [])].map(suggestionKey);
+    const rejected = [...activeRejections(prev, words), ...(replacing ?? [])];
     const startHash = hash(text);
     const index = this.getIndex();
     const parents = parentPaths(index.paths, this.settings.maxDepth);
@@ -154,18 +168,19 @@ export default class RootNoteSorter extends Plugin {
       const out = await nodeSpawn(
         expandHome(this.settings.claudePath),
         buildArgs(this.settings.model, [...index.paths], parents),
-        buildInput(index.text, file.basename, text, rejected),
+        buildInput(index.text, file.basename, text, rejected.map(suggestionKey)),
         TIMEOUT_MS,
       );
       if (this.unloaded) return;
       const suggestions = parseOutput(out, index.paths, parents);
       const current = this.watchedFile(path);
-      const applies = resultApplies(startHash, current ? await this.app.vault.cachedRead(current) : undefined);
+      // An answer the user asked for is shown even if the note changed; the idle timer then checks it again.
+      const applies = current && (replacing || resultApplies(startHash, await this.app.vault.cachedRead(current)));
       // Read the state now: the user may have rejected suggestions during the call.
       const state = this.states.get(path);
       if (state && replacing?.length) reject(state, replacing, words);
       if (applies) {
-        const next = applyResult(state, startHash, words, suggestions);
+        const next = applyResult(state, startHash, words, suggestions, rejected);
         this.states.set(path, next);
         if (replacing && this.visible(next).length === 0) {
           new Notice("Root Note Sorter: no other suggestions for this note.");
@@ -216,9 +231,15 @@ export default class RootNoteSorter extends Plugin {
         this.refresh();
       },
       onDismiss: async () => {
+        const file = this.watchedFile(path);
+        const before = this.states.get(path);
+        if (!file || !before) return;
+        const seen = this.visible(before);
+        const words = countWords(await this.app.vault.cachedRead(file));
+        // A result may have replaced the state while the note was read.
         const state = this.states.get(path);
         if (!state) return;
-        reject(state, this.visible(state));
+        reject(state, seen, words);
         await this.saveState();
         this.refresh();
       },

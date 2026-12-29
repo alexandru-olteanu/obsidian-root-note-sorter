@@ -17,6 +17,12 @@ describe("parentPaths", () => {
   test("keeps only folders that leave room for a subfolder", () => {
     expect(parentPaths(["A/41 Banking", "A/41 Banking/41.11 Alpha"], 3)).toEqual(["A/41 Banking"]);
   });
+  test("skips folders whose subfolders are numbered 41, 42, …, where a new one would be a new category", () => {
+    expect(parentPaths(["40-49 Finance", "40-49 Finance/41 Banking"], 3)).toEqual(["40-49 Finance/41 Banking"]);
+  });
+  test("keeps folders whose subfolders start with a year", () => {
+    expect(parentPaths(["Taxes", "Taxes/2025 Return"], 2)).toEqual(["Taxes"]);
+  });
 });
 
 describe("numberedName", () => {
@@ -46,6 +52,12 @@ describe("findExisting", () => {
   const gamma = { parent: "A/41 Banking", name: "gamma", reason: "" };
   test("finds a numbered subfolder with the same name", () => {
     expect(findExisting(gamma, ["A/41 Banking/41.14 Gamma"])).toBe("A/41 Banking/41.14 Gamma");
+  });
+  test("finds a subfolder with a plain number", () => {
+    expect(findExisting({ parent: "A", name: "Banking", reason: "" }, ["A/41 Banking"])).toBe("A/41 Banking");
+  });
+  test("finds a name that itself starts with a number", () => {
+    expect(findExisting({ parent: "A", name: "3 Body Problem", reason: "" }, ["A/3 Body Problem"])).toBe("A/3 Body Problem");
   });
   test("ignores the same name under another parent", () => {
     expect(findExisting(gamma, ["A/42 Investing/42.11 Gamma"])).toBeUndefined();
