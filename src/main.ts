@@ -4,7 +4,20 @@ import { buildArgs, buildInput, expandHome, nodeSpawn, parseOutput, serial, TIME
 import { buildDestinations, indexOptions, renderIndex } from "./destinations";
 import { moveNote } from "./mover";
 import { parentPaths } from "./newFolder";
-import { countWords, hash, isVisible, isWatched, needsClassification, type NoteState, resultApplies } from "./note";
+import {
+  activeRejections,
+  applyResult,
+  countWords,
+  hash,
+  isWatched,
+  needsClassification,
+  type NoteState,
+  reject,
+  resultApplies,
+  type Suggestion,
+  suggestionKey,
+  visible,
+} from "./note";
 import { QUEUE_VIEW, QueueView } from "./queueView";
 import { DEFAULT_SETTINGS, type Settings, SorterSettingTab } from "./settings";
 
@@ -113,8 +126,9 @@ export default class RootNoteSorter extends Plugin {
     const file = this.watchedFile(path);
     if (!file) return;
     const text = await this.app.vault.cachedRead(file);
-    const prev = this.states.get(path);
-    if (!needsClassification(text, prev, this.settings.minWords)) return;
+    if (!needsClassification(text, this.states.get(path), this.settings.minWords)) return;
+    const words = countWords(text);
+    const rejected = activeRejections(this.states.get(path), words).map(suggestionKey);
     const startHash = hash(text);
     const index = this.getIndex();
     const parents = parentPaths(index.paths, this.settings.maxDepth);
@@ -122,19 +136,15 @@ export default class RootNoteSorter extends Plugin {
       const out = await nodeSpawn(
         expandHome(this.settings.claudePath),
         buildArgs(this.settings.model, [...index.paths], parents),
-        buildInput(index.text, file.basename, text, []),
+        buildInput(index.text, file.basename, text, rejected),
         TIMEOUT_MS,
       );
       if (this.unloaded) return;
-      const suggestions = parseOutput(out, index.paths, parents).filter((s) => "path" in s);
+      const suggestions = parseOutput(out, index.paths, parents);
       const current = this.watchedFile(path);
       if (!resultApplies(startHash, current ? await this.app.vault.cachedRead(current) : undefined)) return;
-      this.states.set(path, {
-        hash: startHash,
-        words: countWords(text),
-        suggestions,
-        dismissedAtWords: prev?.dismissedAtWords,
-      });
+      // Read the state again: the user may have rejected suggestions during the call.
+      this.states.set(path, applyResult(this.states.get(path), startHash, words, suggestions));
       this.failed = false;
       await this.saveState();
     } catch (e) {
@@ -170,29 +180,36 @@ export default class RootNoteSorter extends Plugin {
       onDismiss: async () => {
         const state = this.states.get(path);
         if (!state) return;
-        state.dismissedAtWords = state.words;
+        reject(state, this.visible(state));
         await this.saveState();
         this.refresh();
       },
     };
   }
 
+  private visible(state: NoteState): Suggestion[] {
+    return visible(state, (path) => this.app.vault.getAbstractFileByPath(path) instanceof TFolder);
+  }
+
   private refresh(): void {
     if (this.unloaded) return;
-    const visible = [...this.states]
-      .map(([path, state]) => ({ file: this.watchedFile(path), state }))
-      .filter((x): x is { file: TFile; state: NoteState } => !!x.file && isVisible(x.state));
-    this.statusEl.setText(this.failed ? "📥 ⚠" : `📥 ${visible.length}`);
-    this.statusEl.toggle(this.failed || visible.length > 0);
+    const shown = [...this.states]
+      .map(([path, state]) => ({
+        file: this.watchedFile(path),
+        suggestions: this.visible(state).filter((s) => "path" in s),
+      }))
+      .filter((x): x is typeof x & { file: TFile } => !!x.file && x.suggestions.length > 0);
+    this.statusEl.setText(this.failed ? "📥 ⚠" : `📥 ${shown.length}`);
+    this.statusEl.toggle(this.failed || shown.length > 0);
     this.statusEl.title = this.failed ? "Root Note Sorter: the last Claude call failed. See the console." : "Notes to sort";
 
-    const byPath = new Map(visible.map((x) => [x.file.path, x.state]));
+    const byPath = new Map(shown.map((x) => [x.file.path, x.suggestions]));
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
       if (!(leaf.view instanceof MarkdownView)) continue;
       const path = leaf.view.file?.path ?? "";
       renderBar(leaf.view, byPath.get(path), this.actions(path));
     }
-    const items = visible.map((x) => ({ ...x, actions: this.actions(x.file.path) }));
+    const items = shown.map((x) => ({ ...x, actions: this.actions(x.file.path) }));
     for (const leaf of this.app.workspace.getLeavesOfType(QUEUE_VIEW)) {
       if (leaf.view instanceof QueueView) leaf.view.setItems(items);
     }

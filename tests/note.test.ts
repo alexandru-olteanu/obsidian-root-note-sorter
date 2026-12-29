@@ -1,5 +1,21 @@
 import { describe, expect, test } from "vitest";
-import { body, countWords, hash, isVisible, isWatched, needsClassification, normalizeFolder, resultApplies } from "../src/note";
+import {
+  activeRejections,
+  applyResult,
+  body,
+  countWords,
+  hash,
+  isWatched,
+  needsClassification,
+  normalizeFolder,
+  type NoteState,
+  reject,
+  restore,
+  resultApplies,
+  type Suggestion,
+  suggestionKey,
+  visible,
+} from "../src/note";
 
 const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
 const s = { path: "22 Car", reason: "r" };
@@ -61,13 +77,82 @@ describe("needsClassification", () => {
   });
 });
 
-describe("isVisible", () => {
-  test("hides dismissed suggestions until 15 more words", () => {
-    expect(isVisible({ hash: "h", words: 29, suggestions: [s], dismissedAtWords: 15 })).toBe(false);
-    expect(isVisible({ hash: "h", words: 30, suggestions: [s], dismissedAtWords: 15 })).toBe(true);
+const alpha = { path: "41/41.11 Alpha", reason: "r" };
+const beta = { path: "41/41.12 Beta", reason: "r" };
+const gamma = { path: "41/41.14 Gamma", reason: "r" };
+const newGamma = { parent: "41", name: "Gamma", reason: "r" };
+const all = () => true;
+const state = (suggestions: Suggestion[], words = 76): NoteState => ({ hash: "h", words, suggestions });
+
+describe("suggestionKey", () => {
+  test("is the path, or the parent and name of a new folder", () => {
+    expect(suggestionKey(alpha)).toBe("41/41.11 Alpha");
+    expect(suggestionKey(newGamma)).toBe('new folder "gamma" in 41');
   });
-  test("hides a note without suggestions", () => {
-    expect(isVisible({ hash: "h", words: 30, suggestions: [] })).toBe(false);
+});
+
+describe("visible", () => {
+  test("shows a new suggestion after the others were rejected, without new words", () => {
+    const first = state([alpha, beta]);
+    reject(first, [alpha, beta]);
+    expect(visible(applyResult(first, "h2", 76, [gamma, alpha]), all)).toEqual([gamma]);
+  });
+  test("is empty when everything was rejected or nothing was suggested", () => {
+    const s = state([alpha]);
+    reject(s, [alpha]);
+    expect(visible(s, all)).toEqual([]);
+    expect(visible(state([]), all)).toEqual([]);
+  });
+  test("leaves out folders and parents that no longer exist", () => {
+    expect(visible(state([gamma, alpha]), (p) => p === alpha.path)).toEqual([alpha]);
+    expect(visible(state([newGamma]), () => false)).toEqual([]);
+    expect(visible(state([newGamma]), (p) => p === "41")).toEqual([newGamma]);
+  });
+  test("keeps a rejected new folder hidden when its name returns in another case", () => {
+    const s = state([newGamma]);
+    reject(s, [newGamma]);
+    expect(visible(applyResult(s, "h2", 76, [{ ...newGamma, name: "gamma" }]), all)).toEqual([]);
+  });
+  test("shows notes hidden under the old word-count rule", () => {
+    const legacy = { ...state([s]), dismissedAtWords: 76 };
+    expect(visible(legacy, all)).toEqual([s]);
+  });
+});
+
+describe("restore", () => {
+  test("undoes a misclick", () => {
+    const s = state([alpha, beta]);
+    reject(s, [alpha, beta]);
+    restore(s);
+    expect(visible(s, all)).toEqual([alpha, beta]);
+  });
+  test("puts rejected suggestions after the newer ones", () => {
+    const first = state([alpha, newGamma]);
+    reject(first, [alpha, newGamma]);
+    const second = applyResult(first, "h", 76, [beta, alpha]);
+    restore(second);
+    expect(visible(second, all)).toEqual([beta, alpha, newGamma]);
+    expect(activeRejections(second, 76)).toEqual([]);
+  });
+});
+
+describe("rejections", () => {
+  test("are forgotten after 15 more words", () => {
+    const s = state([alpha]);
+    reject(s, [alpha]);
+    expect(activeRejections(s, 90)).toEqual([alpha]);
+    expect(activeRejections(s, 91)).toEqual([]);
+    expect(visible(applyResult(s, "h2", 90, [alpha]), all)).toEqual([]);
+    expect(visible(applyResult(s, "h2", 91, [alpha]), all)).toEqual([alpha]);
+  });
+  test("are not repeated", () => {
+    const s = state([alpha]);
+    reject(s, [alpha]);
+    reject(s, [alpha, beta]);
+    expect(activeRejections(s, 76)).toEqual([alpha, beta]);
+  });
+  test("are empty for a note without state", () => {
+    expect(activeRejections(undefined, 20)).toEqual([]);
   });
 });
 

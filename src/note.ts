@@ -6,12 +6,15 @@ export type Suggestion = Existing | NewFolder;
 export type NoteState = {
   hash: string;
   words: number;
-  suggestions: Existing[];
-  dismissedAtWords?: number;
+  suggestions: Suggestion[];
+  /** Kept whole so they can be restored. */
+  rejected?: Suggestion[];
+  /** Word count at the last rejection. */
+  rejectedAtWords?: number;
 };
 
-/** Words a note must gain after a dismissal before its suggestions show again. */
-export const WORDS_TO_RESHOW = 15;
+/** Words a note must gain after its last rejection before its rejections are forgotten. */
+const WORDS_TO_FORGET = 15;
 
 const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
 
@@ -45,9 +48,48 @@ export function needsClassification(text: string, prev: NoteState | undefined, m
   return countWords(text) >= minWords && hash(text) !== prev?.hash;
 }
 
-export function isVisible(s: NoteState): boolean {
-  if (s.suggestions.length === 0) return false;
-  return s.dismissedAtWords === undefined || s.words >= s.dismissedAtWords + WORDS_TO_RESHOW;
+/** Identifies a suggestion. Claude also sees it, in the list of rejected ones. */
+export function suggestionKey(s: Suggestion): string {
+  return "path" in s ? s.path : `new folder "${s.name.toLowerCase()}" in ${s.parent}`;
+}
+
+function unique(suggestions: Suggestion[]): Suggestion[] {
+  return [...new Map(suggestions.map((s) => [suggestionKey(s), s])).values()];
+}
+
+/** Suggestions to show: not rejected, and their folder (or the new folder's parent) still exists. */
+export function visible(s: NoteState, folderExists: (path: string) => boolean): Suggestion[] {
+  const rejected = new Set(s.rejected?.map(suggestionKey));
+  return s.suggestions.filter((x) => !rejected.has(suggestionKey(x)) && folderExists("path" in x ? x.path : x.parent));
+}
+
+export function reject(s: NoteState, suggestions: Suggestion[]): void {
+  s.rejected = unique([...(s.rejected ?? []), ...suggestions]);
+  s.rejectedAtWords = s.words;
+}
+
+/** Brings rejected suggestions back, after the current ones. */
+export function restore(s: NoteState): void {
+  s.suggestions = unique([...s.suggestions, ...(s.rejected ?? [])]);
+  delete s.rejected;
+  delete s.rejectedAtWords;
+}
+
+/** Rejections that still count once the note has `words` words. */
+export function activeRejections(s: NoteState | undefined, words: number): Suggestion[] {
+  if (!s?.rejected || s.rejectedAtWords === undefined) return [];
+  return words >= s.rejectedAtWords + WORDS_TO_FORGET ? [] : s.rejected;
+}
+
+/** State after a Claude result, keeping the rejections that still count. */
+export function applyResult(
+  prev: NoteState | undefined,
+  hash: string,
+  words: number,
+  suggestions: Suggestion[],
+): NoteState {
+  const rejected = activeRejections(prev, words);
+  return { hash, words, suggestions, ...(rejected.length && { rejected, rejectedAtWords: prev?.rejectedAtWords }) };
 }
 
 /** A Claude result still applies if the note exists (text defined) and its body is unchanged. */
