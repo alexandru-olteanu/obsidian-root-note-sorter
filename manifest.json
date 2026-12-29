@@ -1,7 +1,7 @@
 {
   "id": "root-note-sorter",
   "name": "Root Note Sorter",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minAppVersion": "1.5.0",
   "description": "Suggests destination folders for notes in your vault root, using Claude Code, and moves them in one click.",
   "author": "Alexandru Olteanu",
